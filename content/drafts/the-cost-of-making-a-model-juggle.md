@@ -72,7 +72,7 @@ That is a hypothesis about the mechanism, not a finding about the distribution o
 
 Still, I think the hypothesis is worth examining because it suggests a practical design direction: reduce the number of unrelated decisions that any one model invocation must resolve.
 
-## What I would change in an agent harness
+## What I would change in an agent runtime
 
 This connects directly to my work on OpenFork. I've spent a lot of time trying to make the tools surrounding the model carry responsibilities that don't require the model's judgment.
 
