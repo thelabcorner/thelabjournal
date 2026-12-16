@@ -39,6 +39,7 @@
     @keyframes journal-boot-in{to{opacity:1}}@keyframes journal-boot-pulse{50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.journal-boot{animation:none;opacity:1}.journal-boot-dots i{animation:none;opacity:.65}}
   </style>
+  <link rel="canonical" href="https://journal.thedabcorner.site/" />
   <meta name="description" content="thelabjournal™: independent scientific research, engineering notes, and experimental work." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="thelabjournal™" />
@@ -81,6 +82,13 @@
         : /^\/quotes\/?$/.test(path) ? 'Opening quotations…'
         : 'Opening journal…';
       const root = document.getElementById('root');
+      // A precached app shell can be used on a different route by Workbox.
+      // Never show the archive on an offline article or legacy query bookmark.
+      const canonical = document.querySelector('link[rel="canonical"]');
+      const canonicalPath = canonical && new URL(canonical.href).pathname;
+      if (root.children.length && canonicalPath === path &&
+          !new URLSearchParams(location.search).has('post')) return;
+      root.replaceChildren();
       const boot = document.createElement('main');
       boot.className = 'journal-boot';
       boot.id = 'journal-boot';

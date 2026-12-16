@@ -21,3 +21,15 @@
 # Vite content-hashed assets are immutable across deployments.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+# Archived unpublished draft is accessible to readers but not search indexes.
+/research/thca-limonene-cosmo-rs/manuscript-draft.pdf
+  X-Robots-Tag: noindex
+
+/research/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/sitemap.xml
+  Cache-Control: no-cache, must-revalidate
+
+/robots.txt
+  Cache-Control: no-cache, must-revalidate

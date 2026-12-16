@@ -97,7 +97,10 @@ async function generate() {
     await writeFile(dest, html, 'utf8')
   }
   await create({ title: 'Quotes', summary: 'Original quotations and collected passages in thelabjournal™.',
-    path: 'quotes/', image: 'og-image.png?v=1', body: '<p>Original words and curated quotations.</p>' })
+    path: 'quotes/', image: 'og-image.png?v=1', body: '<p>Original words and curated quotations.</p><h2>Collections</h2><ul>' +
+      publishedCollections.map(c=>'<li><a href="'+escape(canonical('quotes/collections/'+c.id+'/'))+'">'+escape(c.title)+'</a></li>').join('') +
+      '</ul><h2>Quotations</h2><ul>' +
+      publishedQuotes.map(q=>'<li><a href="'+escape(canonical('quotes/'+q.id+'/'))+'">'+escape(textTitle(q))+'</a></li>').join('') + '</ul>' })
   for (const collection of publishedCollections) {
     await create({ title: collection.title, summary: trim(collection.description || 'A curated quote collection in thelabjournal™.',180),
       path: 'quotes/collections/' + collection.id + '/', image: 'og-image.png?v=1',

@@ -42,6 +42,12 @@ try {
   for(const {entry:paper} of PAPER_DEFINITIONS.filter(({entry})=>entry.available)){
     const slug='research/'+paper.id+'/'
     const html=await (await request(slug,'Googlebot-Scholar/1.0')).text()
+    if (paper.indexable === false) {
+      assert.ok(html.includes('name="robots" content="noindex, follow"'),'Draft must not be indexed: '+slug)
+      assert.ok(!html.includes('name="citation_title"') && !html.includes('name="citation_pdf_url"'),'Draft citation leak: '+slug)
+      assert.ok(!sitemap.includes('<loc>'+origin+slug+'</loc>'),'Draft sitemap leak: '+slug)
+      continue
+    }
     assert.ok(html.includes('name="citation_title" content='),'Scholar cannot see manuscript title: '+slug)
     assert.ok(html.includes('name="citation_author" content='),'Scholar cannot see authors: '+slug)
     assert.ok(html.includes('name="citation_publication_date" content='),'Scholar cannot see publication year: '+slug)
