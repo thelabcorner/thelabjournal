@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir, stat, rm } from 'node:fs/promises'
 import { join, resolve, dirname, extname } from 'node:path'
 import { PAPER_DEFINITIONS } from '../src/manuscript-runtime/data/papers/index.ts'
 import { entries } from '../src/data.ts'
@@ -94,6 +94,15 @@ async function validPdf(paper, manifest) {
   if (!bytes || bytes.length > PDF_LIMIT || !bytes.subarray(0,5).equals(Buffer.from('%PDF-'))) return false
   return record.bytes === bytes.length && record.sha256 === createHash('sha256').update(bytes).digest('hex') && record.textVerified === true
 }
+async function verifiedAbstract(paper, manifest) {
+  if (paper.indexable === false || !await validPdf(paper, manifest)) return null
+  const data = await tryFile(join(PUBLIC,'research',paper.id,'abstract.json'))
+  const snapshot = data ? JSON.parse(data.toString('utf8')) : null
+  return snapshot?.fingerprint === manifest[paper.id]?.fingerprint &&
+    Array.isArray(snapshot.paragraphs) && snapshot.paragraphs.length >= 2 &&
+    snapshot.paragraphs.every(text=>typeof text === 'string' && text.trim()) &&
+    snapshot.paragraphs.join(' ').length >= 300 ? snapshot : null
+}
 const header = (text) => '<h1 style="font-size:clamp(1.7rem,4vw,2.3rem);line-height:1.18;margin:0 0 1.2rem;font-weight:690">' + escape(text) + '</h1>'
 const style = 'font:16px/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:830px;padding:35px 20px;margin:0 auto;color:#18181b;background:#fff'
 function staticPaper(paper, hasPdf, abstractParagraphs) {
@@ -155,34 +164,50 @@ async function createPages() {
     const publishedYear = getYear(paper)
     const directory = join(DIST, relativePaperPath(paper.id))
     await mkdir(directory, {recursive:true})
-    const pdfMatches = await validPdf(paper, manifest)
-    const abstractData = await tryFile(join(PUBLIC,'research',paper.id,'abstract.json'))
-    const snapshot = abstractData ? JSON.parse(abstractData.toString('utf8')) : null
-    const valid = Boolean(pdfMatches && snapshot?.fingerprint === manifest[paper.id]?.fingerprint &&
-      Array.isArray(snapshot.paragraphs) && snapshot.paragraphs.length >= 2 &&
-      snapshot.paragraphs.join(' ').length >= 300)
+    const indexable = paper.indexable !== false
+    const snapshot = await verifiedAbstract(paper, manifest)
+    const valid = Boolean(indexable && snapshot)
     const abstractParagraphs = valid ? snapshot.paragraphs : [paper.abstract]
     pdfAvailable[paper.id] = valid
     // A draft may be listed in the manuscript library without being advertised
     // to Google Scholar as a public preprint. Keep a crawlable route for readers.
-    const indexable = paper.indexable !== false
+    // The PDF generator itself needs a bootstrap build. A stale or absent PDF
+    // never enters the public discovery surface; the release HTTP gate fails.
+    const discoverable = indexable && valid
+    if (!valid) await rm(join(directory,'manuscript.pdf'), {force:true})
+    const scholarlyData = {
+      '@context':'https://schema.org', '@type':'ScholarlyArticle',
+      '@id':url(relativePaperPath(paper.id))+'#article',
+      url:url(relativePaperPath(paper.id)), headline:paper.metadata.title,
+      author:paper.metadata.authors.map(a=>({'@type':'Person',name:a.name})),
+      datePublished:publishedYear, dateModified:paper.lastModified,
+      abstract:abstractParagraphs.join('\n\n'), inLanguage:'en',
+      keywords:paper.metadata.keywords, version:paper.metadata.version,
+      isAccessibleForFree:true,
+      ...(valid ? {encoding:{'@type':'MediaObject',contentUrl:url(relativePaperPath(paper.id)+'manuscript.pdf'),encodingFormat:'application/pdf'}} : {})
+    }
     const tags = [
       '<link rel="canonical" href="' + escape(url(relativePaperPath(paper.id))) + '" />',
       meta('description',paper.abstract),
-      ...(indexable ? [meta('citation_title',paper.metadata.title),
+      '<meta property="og:type" content="article" />',
+      '<meta property="og:title" content="'+escape(paper.metadata.title)+'" />',
+      '<meta property="og:description" content="'+escape(paper.abstract)+'" />',
+      '<meta property="og:url" content="'+escape(url(relativePaperPath(paper.id)))+'" />',
+      ...(discoverable ? ['<script type="application/ld+json">'+JSON.stringify(scholarlyData).replace(/</g,'\\u003c')+'</script>'] : []),
+      ...(discoverable ? [meta('citation_title',paper.metadata.title),
         ...paper.metadata.authors.map(author=>meta('citation_author',author.name)),
         meta('citation_publication_date',publishedYear),
         ...(paper.metadata.doi ? [meta('citation_doi',paper.metadata.doi)] : []),
         ...(valid ? [meta('citation_pdf_url',url(relativePaperPath(paper.id) + 'manuscript.pdf'))] : [])] : []),
-      meta('robots',indexable ? 'index, follow, max-snippet:-1' : 'noindex, follow'),
+      meta('robots',discoverable ? 'index, follow, max-snippet:-1' : 'noindex, follow'),
     ].join('\n  ')
     const html = replacePage(source,{
       title:paper.metadata.title + ' | thelabjournal™',
       head:tags,
       body:staticPaper(paper, valid, abstractParagraphs),
     })
-    if ((indexable && !html.includes('citation_title')) ||
-        (!indexable && html.includes('name="citation_title"')) ||
+    if ((discoverable && !html.includes('citation_title')) ||
+        (!discoverable && html.includes('name="citation_title"')) ||
         !html.includes('id="scholar-title"')) throw Error('Manuscript HTML generation failed')
     await writeFile(join(directory,'index.html'),html)
     console.log('Manuscript page: '+paper.id+' (PDF: '+(valid?'verified':'not linked')+')')
@@ -205,21 +230,32 @@ async function createPages() {
   // the manuscript index within one hop; the React app replaces this fallback.
   const home = injectRoot(source,'<main style="' + style +
     '"><h1>thelabjournal™</h1><p>Independent research and a personal journal.</p><nav>' +
-    link(BASE+'research/','Research manuscripts') + ' · ' + link(BASE+'quotes/','Quotes') + '</nav></main>')
+    link(BASE+'research/','Research manuscripts') + ' · ' + link(BASE+'quotes/','Quotes') + '</nav><h2>Journal archive</h2><ul>' +
+    entries.map(entry=>'<li>'+link(BASE+'posts/'+entry.slug+'/',entry.title)+'</li>').join('') +
+    '</ul></main>')
   await writeFile(join(DIST,'index.html'),home)
+  await writeFile(join(DIST,'404.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Page not found | thelabjournal</title></head><body><main><h1>Page not found</h1><p>'+link(BASE,'Journal archive')+' · '+link(BASE+'research/','Research manuscripts')+'</p></main></body></html>')
   const sitemap = [
     {path:'', date:null},
     {path:'research/', date:null},
     {path:'quotes/', date:null},
     ...publishedQuotes.map(q=>({path:'quotes/'+q.id+'/',date:q.addedAt})),
     ...publishedCollections.map(c=>({path:'quotes/collections/'+c.id+'/',date:null})),
-    ...papers.filter(p => p.indexable !== false).map(p=>({path:relativePaperPath(p.id), date:p.lastModified})),
+    ...papers.filter(p => pdfAvailable[p.id]).map(p=>({path:relativePaperPath(p.id), date:p.lastModified})),
     ...entries.map(e=>({path:'posts/'+e.slug+'/',date:e.date}))
   ]
   await writeFile(join(DIST,'sitemap.xml'),'<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     sitemap.map(({path,date})=>'  <url><loc>'+escape(url(path))+'</loc>'+
       (date?'<lastmod>'+escape(date)+'</lastmod>':'')+'</url>').join('\n') + '\n</urlset>\n')
+  // Workers' implicit HTML redirect is temporary (307); make aliases permanent.
+  const routes = new Set([...sitemap.map(x=>x.path), ...papers.map(p=>relativePaperPath(p.id))].filter(Boolean))
+  const redirects = ['/index.html / 301', ...[...routes].flatMap(path=>[
+    '/'+path.slice(0,-1)+' /'+path+' 301',
+    '/'+path+'index.html /'+path+' 301'
+  ])]
+  assert.ok(redirects.length <= 2000, 'Static redirect limit exceeded')
+  await writeFile(join(DIST,'_redirects'),redirects.join('\n')+'\n')
   await writeFile(join(DIST,'robots.txt'),'User-agent: *\nAllow: /\n\nSitemap: '+url('sitemap.xml')+'\n')
   console.log('Generated Scholar-safe static manuscript index, '+papers.length+' pages, sitemap and robots.txt.')
 }
@@ -234,7 +270,8 @@ async function audit() {
   for (const paper of papers) {
     const path = relativePaperPath(paper.id)
     const html = await readFile(join(DIST,path,'index.html'),'utf8')
-    const indexable = paper.indexable !== false
+    const snapshot = await verifiedAbstract(paper, manifest)
+    const indexable = paper.indexable !== false && Boolean(snapshot)
     const required = [
       'rel="canonical" href="'+url(path)+'"',
       escape(paper.abstract),'<h2>Abstract</h2>', 'data-publication-type="manuscript"',
@@ -251,17 +288,13 @@ async function audit() {
     for (const marker of required) assert.ok(html.includes(marker),paper.id+' missing '+marker.slice(0,120))
     assert.ok(index.includes('href="'+BASE+path+'"'),paper.id+' missing from plain HTML research index')
     if (indexable) assert.ok(sitemap.includes('<loc>'+url(path)+'</loc>'),paper.id+' missing sitemap URL')
-    const pdfMatches = await validPdf(paper,manifest)
-    const abstractData = await tryFile(join(PUBLIC,'research',paper.id,'abstract.json'))
-    const snapshot = abstractData ? JSON.parse(abstractData.toString('utf8')) : null
-    const pdf = Boolean(pdfMatches && snapshot?.fingerprint === manifest[paper.id]?.fingerprint &&
-      Array.isArray(snapshot.paragraphs) && snapshot.paragraphs.length >= 2 &&
-      snapshot.paragraphs.join(' ').length >= 300)
+    const pdf = indexable
     if(pdf) {
       for(const paragraph of snapshot.paragraphs)
         assert.ok(html.includes(escape(paragraph)),paper.id+' HTML omits part of the complete author abstract')
     }
     assert.equal(html.includes('name="citation_pdf_url"'),pdf,paper.id+' PDF link must require validated, current text PDF')
+    if (!pdf) assert.equal(await tryFile(join(DIST,path,'manuscript.pdf')),null,'Unverified PDF escaped into dist: '+paper.id)
     if (pdf) {
       const diskPdf = await tryFile(join(DIST,path,'manuscript.pdf'))
       assert.ok(diskPdf, 'PDF missing from dist: '+paper.id)

@@ -5,6 +5,10 @@
  * A new article automatically receives a unique Satori OG card and page.
  */
 import { createElement as h } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 import satori from 'satori'
 import { Resvg } from '@resvg/resvg-js'
 import { createHash } from 'node:crypto'
@@ -222,6 +226,24 @@ async function pages() {
     const head = '<title>' + htmlEscape(entry.title) + ' | thelabjournal™</title>\n  ' + metadata(entry, hash)
     let html = blank.replace(/<title>[^<]*<\/title>/, '').replace('</head>', '  ' + head + '\n</head>')
     if (!html.includes('og/articles/' + entry.slug + '.png')) throw Error('Failed to inject metadata: ' + entry.slug)
+    const paragraphs = values => (values || []).map(value => '<p>' + htmlEscape(value) + '</p>').join('')
+    const prose = (markdown, values) => markdown
+      ? renderToStaticMarkup(h(Markdown,{skipHtml:true,remarkPlugins:[remarkGfm,remarkMath]},markdown))
+      : paragraphs(values)
+    const content = '<main style="font:16px/1.65 system-ui,sans-serif;max-width:830px;padding:35px 20px;margin:0 auto;color:#18181b;background:#fff"><article><nav><a href="' + BASE + '">Journal archive</a></nav><h1>' +
+      htmlEscape(entry.title) + '</h1><p>Jackson Cummings · <time datetime="' + htmlEscape(entry.date) + '">' +
+      htmlEscape(entry.date) + '</time></p><p>' + htmlEscape(entry.summary) + '</p>' +
+      prose(entry.introMarkdown,entry.intro) + entry.sections.map(section => '<section><h2>' + htmlEscape(section.heading) +
+      '</h2>' + prose(section.markdown,section.paragraphs) + (section.takeaway ? paragraphs([section.takeaway]) : '') + '</section>').join('') +
+      '</article></main>'
+    const articleData = {'@context':'https://schema.org','@type':'Article',
+      headline:entry.title,description:description(entry),datePublished:entry.date,
+      author:{'@type':'Person',name:'Jackson Cummings'},
+      mainEntityOfPage:BASE+'posts/'+entry.slug+'/',inLanguage:'en',
+      image:BASE+'og/articles/'+entry.slug+'.png?v='+hash,keywords:entry.keywords}
+    html = html.replace('</head>',()=>'<script type="application/ld+json">'+JSON.stringify(articleData).replace(/</g,'\\u003c')+'</script>\n</head>')
+    if (!html.includes('<div id="root"></div>')) throw Error('Missing static article root: '+entry.slug)
+    html = html.replace('<div id="root"></div>', () => '<div id="root">' + content + '</div>')
     await writeFile(join(dir, 'index.html'), html, 'utf8')
   }
   console.log('Generated ' + entries.length + ' crawler-readable article pages.')

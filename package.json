@@ -13,10 +13,11 @@
     "audit:thca-manuscript": "node scripts/thca-manuscript-reader-audit.mjs",
     "audit:thca-manuscript:source": "node scripts/thca-manuscript-source-audit.mjs",
     "audit:scholar:http": "bun scripts/scholar-http-audit.mjs",
+    "audit:seo:edge": "bun scripts/seo-edge-audit.mjs",
     "audit:scholar:visual": "bun scripts/scholar-pdf-visual-audit.mjs",
     "generate:scholar:pdf": "bun scripts/manuscript-pdf.mjs",
     "publish:scholar": "bun run build && bun run generate:scholar:pdf && bun run build && bun run audit:scholar:http && bun run audit:scholar:visual",
-    "deploy:cloudflare": "bun run build && wrangler deploy --config wrangler.jsonc",
+    "deploy:cloudflare": "bun run build && bun run audit:scholar:http && bun run audit:seo:edge && wrangler deploy --config wrangler.jsonc && bun scripts/seo-edge-audit.mjs --live",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0",
     "export:essay": "bun scripts/export-essay.ts",
@@ -76,7 +77,6 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "tailwind-merge": "^3.4.0",
-
     "@zoomport/core": "file:vendor/zoomport/zoomport-core-0.1.0.tgz",
     "@zoomport/dom": "file:vendor/zoomport/zoomport-dom-0.1.0.tgz",
     "@zoomport/react": "file:vendor/zoomport/zoomport-react-0.1.0.tgz"
@@ -95,7 +95,7 @@
     "typescript": "^5.9.3",
     "vite": "^7.2.4",
     "vite-plugin-pwa": "^2.0.0",
-    "wrangler": "4.101.0"
+    "wrangler": "4.173.1"
   },
   "overrides": {
     "@zoomport/core": "file:vendor/zoomport/zoomport-core-0.1.0.tgz",

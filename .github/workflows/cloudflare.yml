@@ -3,13 +3,15 @@ name: Deploy Journal to Cloudflare
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: journal-cloudflare-production
+  group: journal-cloudflare-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +30,10 @@ jobs:
         run: bun run audit:icons
       - name: Build canonical root-domain site
         run: bun run build
+      - name: Verify scholarly HTML and PDF crawlability
+        run: bun run audit:scholar:http
+      - name: Validate Cloudflare routing, canonical URLs, and publication boundaries
+        run: bun run audit:seo:edge
       - name: Audit homepage and per-article social previews
         run: bun run audit:og
       - name: Audit article links
@@ -39,7 +45,7 @@ jobs:
     needs: verify
     # Enable only after the scoped Cloudflare GitHub secrets are installed.
     # This is the sole deployment workflow; do not restore a Pages mirror.
-    if: vars.JOURNAL_CLOUDFLARE_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && vars.JOURNAL_CLOUDFLARE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:
       name: journal-production
@@ -62,6 +68,8 @@ jobs:
         run: bun run build
         env:
           GITHUB_PAGES: 'false'
+      - name: Verify release is eligible for scholarly crawling
+        run: bun run audit:scholar:http
       - name: Verify release headers are packaged
         run: |
           test -f dist/_headers
@@ -71,3 +79,5 @@ jobs:
         run: bunx wrangler deploy --config wrangler.jsonc
       - name: Verify the deployed release
         run: bun scripts/pwa-deployment-audit.mjs
+      - name: Verify deployed public search surfaces
+        run: bun scripts/seo-edge-audit.mjs --live

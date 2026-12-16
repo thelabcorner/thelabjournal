@@ -12,7 +12,7 @@ import { PAPER_DEFINITIONS } from '../src/manuscript-runtime/data/papers/index.t
 const root=resolve(import.meta.dir,'..')
 const output=join(root,'artifacts','scholar-pdf-qa')
 const idFlag=process.argv.find(x=>x.startsWith('--id='))?.slice(5)
-const papers=PAPER_DEFINITIONS.filter(x=>x.entry.available && (!idFlag || x.entry.id===idFlag))
+const papers=PAPER_DEFINITIONS.filter(x=>x.entry.available && x.entry.indexable !== false && (!idFlag || x.entry.id===idFlag))
 assert.ok(papers.length, 'Unknown or unavailable manuscript: '+idFlag)
 await mkdir(output,{recursive:true})
 for(const {entry:paper} of papers){
